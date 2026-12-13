@@ -73,12 +73,14 @@ class MLP:
             self._cache_outputs.append(out)
         return out
 
-    def backward(self, grad_output: np.ndarray) -> np.ndarray:
+    def backward(self, grad_output: np.ndarray, skip_last_softmax: bool = False) -> np.ndarray:
         grad = grad_output
-        for linear, activation in zip(
-            reversed(self.linear_layers), reversed(self.activations), strict=True
+        num_layers = len(self.linear_layers)
+        for idx, (linear, activation) in enumerate(
+            zip(reversed(self.linear_layers), reversed(self.activations), strict=True)
         ):
-            grad = activation.backward(grad)
+            if not (idx == 0 and skip_last_softmax and self._last_activation):
+                grad = activation.backward(grad)
             grad = linear.backward(grad)
         return grad
 

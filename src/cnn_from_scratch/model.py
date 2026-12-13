@@ -11,7 +11,7 @@ import numpy as np
 from tqdm import tqdm
 
 from .activations import ReLU, Sigmoid, Softmax, Tanh
-from .layers import Convolution, Flatten
+from .layers import Convolution, Flatten, MaxPool2d
 from .losses import CrossEntropyLoss, Loss
 from .metrics import accuracy
 from .mlp import MLP
@@ -53,20 +53,32 @@ class CNNClassifier:
         mlp_activations: Sequence[ActivationKey],
         learning_rate: float = 0.001,
         loss: Loss | None = None,
+        conv_paddings: Sequence[int] | None = None,
+        pool_sizes: Sequence[int | None] | None = None,
     ) -> None:
+        paddings = conv_paddings or (0,) * len(conv_filter_sizes)
+        pools = pool_sizes or (None,) * len(conv_filter_sizes)
         if not (
             len(conv_filter_sizes)
             == len(conv_num_filters)
             == len(conv_strides)
             == len(conv_activations)
+            == len(paddings)
+            == len(pools)
         ):
             raise ValueError("Convolutional layer configuration lengths do not match.")
 
         self.conv_layers: list[object] = []
         current_channels = input_channels
         current_dim = input_dim
-        for filter_size, num_filters, stride, activation in zip(
-            conv_filter_sizes, conv_num_filters, conv_strides, conv_activations, strict=True
+        for filter_size, num_filters, stride, activation, padding, pool_size in zip(
+            conv_filter_sizes,
+            conv_num_filters,
+            conv_strides,
+            conv_activations,
+            paddings,
+            pools,
+            strict=True,
         ):
             conv = Convolution(
                 filter_size=filter_size,
@@ -74,12 +86,17 @@ class CNNClassifier:
                 in_channels=current_channels,
                 input_dim=current_dim,
                 stride=stride,
+                padding=padding,
                 learning_rate=learning_rate,
             )
             self.conv_layers.append(conv)
             self.conv_layers.append(_make_activation(activation))
             current_channels = num_filters
             current_dim = conv.feature_map_dim
+            if pool_size is not None and pool_size > 1:
+                pool = MaxPool2d(pool_size=pool_size)
+                self.conv_layers.append(pool)
+                current_dim = pool.output_dim(current_dim)
 
         self.conv_layers.append(Flatten())
         mlp_input_dim = current_dim * current_dim * current_channels
@@ -99,7 +116,8 @@ class CNNClassifier:
         return self.mlp.forward(out)
 
     def backward(self, grad_output: np.ndarray) -> None:
-        grad = self.mlp.backward(grad_output)
+        skip_last_softmax = isinstance(self.loss_fn, CrossEntropyLoss)
+        grad = self.mlp.backward(grad_output, skip_last_softmax=skip_last_softmax)
         for layer in reversed(self.conv_layers):
             grad = layer.backward(grad)
 
