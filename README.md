@@ -1,5 +1,7 @@
 # CNN From Scratch (Pure NumPy)
 
+[Try the live demo in your browser](https://app-mgzmfbeqvhqtfxzf2wuv6c.streamlit.app/)
+
 A complete, educational **Convolutional Neural Network (CNN)** implemented from scratch using only **NumPy**—no PyTorch, TensorFlow, or JAX. Every forward pass, backward gradient, weight initialization, loss function, pooling operator, and Adam parameter update is written transparently so you can inspect and understand how modern deep learning frameworks work under the hood.
 
 ---
@@ -115,17 +117,17 @@ K_{\text{eff}} = K + (K - 1)(D - 1), \qquad H_{\text{out}} = \left\lfloor \frac{
 $$
 
 1. **Initialization (He Normal)**: To keep activation variance stable across `ReLU` layers, filters are initialized from:
-   $$
+   ```math
    W \sim \mathcal{N}\!\left(0,\; \sqrt{\frac{2}{C_{\text{in}} \cdot K^2}}\right), \qquad b = \mathbf{0}
-   $$
+   ```
 2. **Forward Pass (`im2col`)**: Instead of four nested Python loops over `(batch, filter, row, col)`, `Convolution.forward` extracts all receptive-field patches with `sliding_window_view` and reshapes them into a 2D matrix $X_{\text{col}} \in \mathbb{R}^{(B \cdot H_{\text{out}} \cdot W_{\text{out}}) \times (C_{\text{in}} K^2)}$. The entire convolution reduces to a single BLAS matrix multiplication:
-   $$
+   ```math
    Y_{\text{flat}} = X_{\text{col}} W_{\text{flat}}^{\top} + b
-   $$
+   ```
 3. **Backward Pass**: Given upstream gradient $\nabla Y_{\text{flat}} = \frac{\partial L}{\partial Y_{\text{flat}}}$:
-   $$
+   ```math
    \nabla W_{\text{flat}} = \frac{1}{B} (\nabla Y_{\text{flat}})^{\top} X_{\text{col}}, \qquad \nabla b = \frac{1}{B} \sum \nabla Y_{\text{flat}}, \qquad \nabla X_{\text{col}} = \nabla Y_{\text{flat}} W_{\text{flat}}
-   $$
+   ```
    $\nabla X_{\text{col}}$ is then accumulated back onto the padded input grid across the $K \times K$ kernel offsets (only 9 vectorized slice additions for a $3\times 3$ kernel).
 
 ### 2. 2D Max Pooling (`MaxPool2d`)
@@ -179,6 +181,8 @@ Both `Convolution` and `Linear` maintain per-parameter moment buffers $(m, v)$ a
 $$
 m_t = \beta_1 m_{t-1} + (1 - \beta_1) g_t, \qquad v_t = \beta_2 v_{t-1} + (1 - \beta_2) g_t^2
 $$
+$$
+
 $$
 \hat{m}_t = \frac{m_t}{1 - \beta_1^t}, \qquad \hat{v}_t = \frac{v_t}{1 - \beta_2^t}, \qquad \theta_t = \theta_{t-1} - \eta \frac{\hat{m}_t}{\sqrt{\hat{v}_t} + \epsilon}
 $$
