@@ -32,8 +32,8 @@ A complete, educational **Convolutional Neural Network (CNN)** implemented from 
 
 - **100% Pure-NumPy Autograd Mechanics**: Explicit `forward`, `backward`, and `step` methods on every layer (`Convolution`, `MaxPool2d`, `Flatten`, `Linear`, activations, and losses).
 - **Fast Vectorized Convolutions**: Uses `numpy.lib.stride_tricks.sliding_window_view` (`im2col`) and BLAS matrix multiplication (`@`) with support for **padding**, **stride**, **dilation**, and **He initialization**.
-- **Exact Softmax + Cross-Entropy Backprop**: Passes the numerically stable combined logit gradient $`(p - y) / N`$ directly to the final dense layer (`skip_last_softmax=True` in `MLP.backward`).
-- **Built-in Adam Optimizer**: Maintains per-parameter first/second moment estimates ($m_t, v_t$) with bias correction inside `Linear` and `Convolution`.
+- **Exact Softmax + Cross-Entropy Backprop**: Passes the numerically stable combined logit gradient `(p - y) / N` directly to the final dense layer (`skip_last_softmax=True` in `MLP.backward`).
+- **Built-in Adam Optimizer**: Maintains per-parameter first/second moment estimates (`m_t`, `v_t`) with bias correction inside `Linear` and `Convolution`.
 - **End-to-End CLI & Visual Diagnostics**: `scripts/train.py` loads image folders, trains the network, prints per-epoch loss/accuracy, and saves training curves, a confusion matrix, and sample validation predictions.
 
 ---
@@ -110,82 +110,94 @@ flowchart LR
 
 ### 1. 2D Convolution via `im2col` + BLAS
 
-For an input tensor of spatial size $H \times W$, kernel size $K$, padding $P$, stride $S$, and dilation $D$, the effective kernel span and output spatial dimension $H_{\text{out}}$ are:
+For an input tensor of spatial size `H x W`, kernel size `K`, padding `P`, stride `S`, and dilation `D`, the effective kernel span `K_eff` and output spatial dimension `H_out` are:
 
-$$
-K_{\text{eff}} = K + (K - 1)(D - 1), \qquad H_{\text{out}} = \left\lfloor \frac{H + 2P - K_{\text{eff}}}{S} \right\rfloor + 1
-$$
+```text
+K_eff = K + (K - 1)(D - 1)
+H_out = floor((H + 2P - K_eff) / S) + 1
+```
 
 1. **Initialization (He Normal)**: To keep activation variance stable across `ReLU` layers, filters are initialized from:
-```math
-W \sim \mathcal{N}\!\left(0,\; \sqrt{\frac{2}{C_{\text{in}} \cdot K^2}}\right), \qquad b = \mathbf{0}
-```
-2. **Forward Pass (`im2col`)**: Instead of four nested Python loops over `(batch, filter, row, col)`, `Convolution.forward` extracts all receptive-field patches with `sliding_window_view` and reshapes them into a 2D matrix $X_{\text{col}} \in \mathbb{R}^{(B \cdot H_{\text{out}} \cdot W_{\text{out}}) \times (C_{\text{in}} K^2)}$. The entire convolution reduces to a single BLAS matrix multiplication:
-```math
-Y_{\text{flat}} = X_{\text{col}} W_{\text{flat}}^{\top} + b
-```
-3. **Backward Pass**: Given upstream gradient $\nabla Y_{\text{flat}} = \frac{\partial L}{\partial Y_{\text{flat}}}$:
-```math
-\nabla W_{\text{flat}} = \frac{1}{B} (\nabla Y_{\text{flat}})^{\top} X_{\text{col}}, \qquad \nabla b = \frac{1}{B} \sum \nabla Y_{\text{flat}}, \qquad \nabla X_{\text{col}} = \nabla Y_{\text{flat}} W_{\text{flat}}
-```
-   $\nabla X_{\text{col}}$ is then accumulated back onto the padded input grid across the $K \times K$ kernel offsets (only 9 vectorized slice additions for a $3\times 3$ kernel).
+
+    ```text
+    W ~ N(0, sqrt(2 / (C_in * K^2))),    b = 0
+    ```
+
+2. **Forward Pass (`im2col`)**: Instead of four nested Python loops over `(batch, filter, row, col)`, `Convolution.forward` extracts all receptive-field patches with `sliding_window_view` and reshapes them into a 2D matrix `X_col` of shape `(B * H_out * W_out) x (C_in * K^2)`. The entire convolution reduces to a single BLAS matrix multiplication:
+
+    ```text
+    Y_flat = X_col * W_flat^T + b
+    ```
+
+3. **Backward Pass**: Given the upstream gradient `dL/dY_flat`:
+
+    ```text
+    dW_flat = (1 / B) * dY_flat^T * X_col
+    db      = (1 / B) * sum(dY_flat)
+    dX_col  = dY_flat * W_flat
+    ```
+
+    `dX_col` is then accumulated back onto the padded input grid across the `K x K` kernel offsets (only 9 vectorized slice additions for a `3 x 3` kernel).
 
 ### 2. 2D Max Pooling (`MaxPool2d`)
 
-Downsamples feature maps by selecting the maximum activation in each $P \times P$ window and caching its index (`argmax`). During backpropagation, `MaxPool2d.backward` routes each gradient value exclusively to the winning spatial position that produced the maximum in the forward pass (zero elsewhere).
+Downsamples feature maps by selecting the maximum activation in each `P x P` window and caching its index (`argmax`). During backpropagation, `MaxPool2d.backward` routes each gradient value exclusively to the winning spatial position that produced the maximum in the forward pass (zero elsewhere).
 
 ### 3. Activation Functions
 
 Implemented in `src/cnn_from_scratch/activations.py`:
 
-| Class | Forward $f(x)$ | Backward $\frac{\partial L}{\partial x}$ |
+| Class | Forward `f(x)` | Backward `dL/dx` |
 | :--- | :--- | :--- |
-| `ReLU` | $\max(0, x)$ | $\nabla y \odot \mathbb{I}(x > 0)$ |
-| `Sigmoid` | $\sigma(x) = \frac{1}{1 + e^{-x}}$ | $\nabla y \odot \sigma(x)(1 - \sigma(x))$ |
-| `Tanh` | $\tanh(x)$ | $\nabla y \odot (1 - \tanh^2(x))$ |
-| `Softmax` | $\frac{e^{x_i - \max(x)}}{\sum_j e^{x_j - \max(x)}}$ | $J_{\text{softmax}} \nabla y$ (skipped when fused with `CrossEntropyLoss`) |
+| `ReLU` | `max(0, x)` | `dy * I(x > 0)` |
+| `Sigmoid` | `sigma(x) = 1 / (1 + e^(-x))` | `dy * sigma(x) * (1 - sigma(x))` |
+| `Tanh` | `tanh(x)` | `dy * (1 - tanh(x)^2)` |
+| `Softmax` | `exp(x_i - max(x)) / sum_j exp(x_j - max(x))` | `J_softmax * dy` (skipped when fused with `CrossEntropyLoss`) |
 
 ### 4. Dense (`Linear`) Layers & Regularization
 
 `Linear` uses Xavier/Glorot uniform initialization:
 
-$$
-W \sim \mathcal{U}(-a, a), \qquad a = \sqrt{\frac{6}{d_{\text{in}} + d_{\text{out}}}}
-$$
+```text
+W ~ U(-a, a),    a = sqrt(6 / (d_in + d_out))
+```
 
 Optional weight regularization is supported via `regularisation` (`"l1"`, `"l2"`, or `"elastic"`) with `reg_strength=(lambda_1, lambda_2)`:
-- **L1**: adds $\lambda_1 \operatorname{sign}(W)$ to $\nabla W$
-- **L2**: adds $\lambda_2 W$ to $\nabla W$
-- **Elastic Net**: adds $\lambda_1 \operatorname{sign}(W) + \lambda_2 W$ to $\nabla W$
+
+- **L1**: adds `lambda_1 * sign(W)` to `dW`
+- **L2**: adds `lambda_2 * W` to `dW`
+- **Elastic Net**: adds `lambda_1 * sign(W) + lambda_2 * W` to `dW`
 
 ### 5. Softmax + Cross-Entropy Combined Gradient
 
-For predicted probabilities $p = \operatorname{Softmax}(z)$ and one-hot target $y$, the cross-entropy loss is:
+For predicted probabilities `p = Softmax(z)` and one-hot target `y`, the cross-entropy loss is:
 
-$$
-L = -\frac{1}{N} \sum_{i=1}^{N} \log \left(\max(p_{i, y_i},\, 10^{-12})\right)
-$$
+```text
+L = -(1 / N) * sum_{i=1..N} log(max(p_{i, y_i}, 1e-12))
+```
 
-Differentiating $L$ directly with respect to the pre-softmax logits $z$ yields the clean, numerically stable expression:
+Differentiating `L` directly with respect to the pre-softmax logits `z` yields the clean, numerically stable expression:
 
-$$
-\frac{\partial L}{\partial z} = \frac{p - y_{\text{one-hot}}}{N}
-$$
+```text
+dL/dz = (p - y_onehot) / N
+```
 
 `CrossEntropyLoss.backward` computes this logit gradient, and `CNNClassifier.backward` passes `skip_last_softmax=True` to `MLP.backward` so the Softmax Jacobian is not applied a second time.
 
 ### 6. Adam Optimizer
 
-Both `Convolution` and `Linear` maintain per-parameter moment buffers $(m, v)$ and update weights in `step()` with bias-corrected Adam ($\beta_1 = 0.9$, $\beta_2 = 0.999$, $\epsilon = 10^{-8}$):
+Both `Convolution` and `Linear` maintain per-parameter moment buffers `(m, v)` and update weights in `step()` with bias-corrected Adam (`beta_1 = 0.9`, `beta_2 = 0.999`, `eps = 1e-8`):
 
-$$
-m_t = \beta_1 m_{t-1} + (1 - \beta_1) g_t, \qquad v_t = \beta_2 v_{t-1} + (1 - \beta_2) g_t^2
-$$
-$$
+```text
+m_t = beta_1 * m_{t-1} + (1 - beta_1) * g_t
+v_t = beta_2 * v_{t-1} + (1 - beta_2) * g_t^2
+```
 
-$$
-\hat{m}_t = \frac{m_t}{1 - \beta_1^t}, \qquad \hat{v}_t = \frac{v_t}{1 - \beta_2^t}, \qquad \theta_t = \theta_{t-1} - \eta \frac{\hat{m}_t}{\sqrt{\hat{v}_t} + \epsilon}
-$$
+```text
+m_hat_t = m_t / (1 - beta_1^t)
+v_hat_t = v_t / (1 - beta_2^t)
+theta_t = theta_{t-1} - eta * m_hat_t / (sqrt(v_hat_t) + eps)
+```
 
 ---
 
@@ -265,6 +277,7 @@ PYTHONPATH=src python scripts/train.py --data-dir data/mnist --to-grayscale --ep
 ```
 
 After training completes, check `runs/` for:
+
 - `runs/loss_curve.png`
 - `runs/confusion_matrix.png`
 - `runs/sample_predictions.png`
