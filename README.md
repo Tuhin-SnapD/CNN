@@ -32,7 +32,7 @@ A complete, educational **Convolutional Neural Network (CNN)** implemented from 
 
 - **100% Pure-NumPy Autograd Mechanics**: Explicit `forward`, `backward`, and `step` methods on every layer (`Convolution`, `MaxPool2d`, `Flatten`, `Linear`, activations, and losses).
 - **Fast Vectorized Convolutions**: Uses `numpy.lib.stride_tricks.sliding_window_view` (`im2col`) and BLAS matrix multiplication (`@`) with support for **padding**, **stride**, **dilation**, and **He initialization**.
-- **Exact Softmax + Cross-Entropy Backprop**: Passes the numerically stable combined logit gradient $(p - y) / N$ directly to the final dense layer (`skip_last_softmax=True` in `MLP.backward`).
+- **Exact Softmax + Cross-Entropy Backprop**: Passes the numerically stable combined logit gradient $`(p - y) / N`$ directly to the final dense layer (`skip_last_softmax=True` in `MLP.backward`).
 - **Built-in Adam Optimizer**: Maintains per-parameter first/second moment estimates ($m_t, v_t$) with bias correction inside `Linear` and `Convolution`.
 - **End-to-End CLI & Visual Diagnostics**: `scripts/train.py` loads image folders, trains the network, prints per-epoch loss/accuracy, and saves training curves, a confusion matrix, and sample validation predictions.
 
@@ -117,17 +117,17 @@ K_{\text{eff}} = K + (K - 1)(D - 1), \qquad H_{\text{out}} = \left\lfloor \frac{
 $$
 
 1. **Initialization (He Normal)**: To keep activation variance stable across `ReLU` layers, filters are initialized from:
-   ```math
-   W \sim \mathcal{N}\!\left(0,\; \sqrt{\frac{2}{C_{\text{in}} \cdot K^2}}\right), \qquad b = \mathbf{0}
-   ```
+```math
+W \sim \mathcal{N}\!\left(0,\; \sqrt{\frac{2}{C_{\text{in}} \cdot K^2}}\right), \qquad b = \mathbf{0}
+```
 2. **Forward Pass (`im2col`)**: Instead of four nested Python loops over `(batch, filter, row, col)`, `Convolution.forward` extracts all receptive-field patches with `sliding_window_view` and reshapes them into a 2D matrix $X_{\text{col}} \in \mathbb{R}^{(B \cdot H_{\text{out}} \cdot W_{\text{out}}) \times (C_{\text{in}} K^2)}$. The entire convolution reduces to a single BLAS matrix multiplication:
-   ```math
-   Y_{\text{flat}} = X_{\text{col}} W_{\text{flat}}^{\top} + b
-   ```
+```math
+Y_{\text{flat}} = X_{\text{col}} W_{\text{flat}}^{\top} + b
+```
 3. **Backward Pass**: Given upstream gradient $\nabla Y_{\text{flat}} = \frac{\partial L}{\partial Y_{\text{flat}}}$:
-   ```math
-   \nabla W_{\text{flat}} = \frac{1}{B} (\nabla Y_{\text{flat}})^{\top} X_{\text{col}}, \qquad \nabla b = \frac{1}{B} \sum \nabla Y_{\text{flat}}, \qquad \nabla X_{\text{col}} = \nabla Y_{\text{flat}} W_{\text{flat}}
-   ```
+```math
+\nabla W_{\text{flat}} = \frac{1}{B} (\nabla Y_{\text{flat}})^{\top} X_{\text{col}}, \qquad \nabla b = \frac{1}{B} \sum \nabla Y_{\text{flat}}, \qquad \nabla X_{\text{col}} = \nabla Y_{\text{flat}} W_{\text{flat}}
+```
    $\nabla X_{\text{col}}$ is then accumulated back onto the padded input grid across the $K \times K$ kernel offsets (only 9 vectorized slice additions for a $3\times 3$ kernel).
 
 ### 2. 2D Max Pooling (`MaxPool2d`)
